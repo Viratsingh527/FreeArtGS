@@ -1,0 +1,321 @@
+{
+  "version": 1,
+  "name": "FreeArtGS",
+  "description": "Native FreeArtGS reconstruction on eleven temporal RGB-D assets",
+  "dataset_layout": "freeartgs",
+  "default_profile": "upstream",
+  "profiles": {
+    "upstream": {
+      "description": "Pinned native settings: 30k steps each for two parts, blend and articulation"
+    },
+    "fast": {
+      "description": "Reduced compute budget: 14k total training steps; fewer tracking epochs, no ping-pong. Different quality/runtime tradeoff.",
+      "tracking": {
+        "no_pingpong": true,
+        "solve_window_epochs": 30,
+        "joint_optimize_epochs": 50
+      },
+      "iterations": {
+        "train_parts": 3000,
+        "twopart_blend": 4000,
+        "splatfacto_art": 4000
+      }
+    }
+  },
+  "sample_configs": {
+    "bus/city_bus_0002": "experiment/configs/our/city_bus_0002.yaml",
+    "waste_bin/green_waste_bin_0001": "experiment/configs/our/green_waste_bin_0001.yaml",
+    "kiosk/paan_kiosk_0001": "experiment/configs/our/paan_kiosk_0001.yaml",
+    "scooter/ola_scooter_0001": "experiment/configs/our/ola_scooter_0001.yaml",
+    "shop/kirana_shutter_0001": "experiment/configs/our/kirana_shutter_0001.yaml",
+    "fire_truck/fire_truck_ladder_0001": "experiment/configs/our/fire_truck_ladder_0001.yaml",
+    "car/alto_front_door_0001": "experiment/configs/our/alto_front_door_0001.yaml",
+    "rickshaw/cng_engine_hatch_0001": "experiment/configs/our/cng_engine_hatch_0001.yaml",
+    "bicycle/bicycle_steering_0001": "experiment/configs/our/bicycle_steering_0001.yaml",
+    "suv/everest_tailgate_0001": "experiment/configs/our/everest_tailgate_0001.yaml",
+    "truck/cargo_rear_gate_0001": "experiment/configs/our/cargo_rear_gate_0001.yaml"
+  },
+  "stages": [
+    {
+      "id": "prepare",
+      "label": "Validate temporal RGB-D inputs",
+      "requires": [],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "prepare",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "runtime/config.yaml",
+        "runtime/input_validation.json",
+        "stage_reports/prepare.json",
+        "runtime/config.sha256"
+      ],
+      "owns": "runtime"
+    },
+    {
+      "id": "preprocess",
+      "label": "Foreground RGB-D and DINOv3 features",
+      "requires": [
+        "prepare"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "preprocess",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "data/images/00000.png",
+        "data/features/00000.npz",
+        "data/point_clouds/00000.ply",
+        "stage_reports/preprocess.json"
+      ],
+      "owns": "data/images"
+    },
+    {
+      "id": "tracking",
+      "label": "Track and discover two parts",
+      "requires": [
+        "preprocess"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "tracking",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "data/tracking/window_00000/optimized_transformations.npz",
+        "data/tracking/window_00000/window_info.json",
+        "stage_reports/tracking.json"
+      ],
+      "owns": "data/tracking"
+    },
+    {
+      "id": "icp",
+      "label": "Register inferred parts with CUDA ICP",
+      "requires": [
+        "tracking"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "icp",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "data/transforms_0.json",
+        "data/transforms_1.json",
+        "data/global_poses_0.npy",
+        "data/global_poses_1.npy",
+        "stage_reports/icp.json"
+      ],
+      "owns": "data/transforms_0.json"
+    },
+    {
+      "id": "parts",
+      "label": "Train both Gaussian parts",
+      "requires": [
+        "icp"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "parts",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "model/motion_part.txt",
+        "model/part_0/config.yml",
+        "model/part_0/object_3dgs.ply",
+        "model/part_0/transforms_train.json",
+        "model/part_0/transforms_eval.json",
+        "model/part_0/runner_checkpoint.ckpt",
+        "model/part_1/config.yml",
+        "model/part_1/object_3dgs.ply",
+        "model/part_1/transforms_train.json",
+        "model/part_1/transforms_eval.json",
+        "model/part_1/runner_checkpoint.ckpt",
+        "stage_reports/parts.json"
+      ],
+      "owns": "model/part_0"
+    },
+    {
+      "id": "blend",
+      "label": "Blend and estimate relative motion",
+      "requires": [
+        "parts"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "blend",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "model/twopart_blend/config.yml",
+        "model/twopart_blend/object_3dgs.ply",
+        "model/twopart_blend/transforms_train.json",
+        "model/twopart_blend/object_poses_train.json",
+        "model/twopart_blend/runner_checkpoint.ckpt",
+        "stage_reports/blend.json"
+      ],
+      "owns": "model/twopart_blend"
+    },
+    {
+      "id": "train",
+      "label": "Estimate joint and train articulated Gaussians",
+      "requires": [
+        "blend"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "train",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "model/splatfacto-art/config.yml",
+        "model/splatfacto-art/runner_checkpoint.ckpt",
+        "model/twopart_blend/estimated_joint.json",
+        "stage_reports/train.json"
+      ],
+      "owns": "model/splatfacto-art"
+    },
+    {
+      "id": "export",
+      "label": "GT metrics and native articulated comparison GIFs",
+      "requires": [
+        "train"
+      ],
+      "command": [
+        "{python}",
+        "-u",
+        "{repo}/experiment/stage.py",
+        "--sample-id",
+        "{sample_id}",
+        "--artifact",
+        "{artifact}",
+        "--dataset",
+        "{dataset}",
+        "--seed",
+        "{seed}",
+        "--stage",
+        "export",
+        "--profile",
+        "{profile}"
+      ],
+      "artifacts": [
+        "summary.json",
+        "model/splatfacto-art/object_3dgs.ply",
+        "model/splatfacto-art/3dgs_part_weight.txt",
+        "model/splatfacto-art/transforms_train.json",
+        "model/splatfacto-art/transforms_eval.json",
+        "model/splatfacto-art/articulation.json",
+        "stage_reports/export.json",
+        "evaluation/result.csv",
+        "evaluation/joint_info.json",
+        "evaluation/part_matching.json",
+        "evaluation/protocol.json",
+        "evaluation/complete.json",
+        "visualization/articulation/comparison.gif",
+        "visualization/articulation/ground_truth.gif",
+        "visualization/articulation/prediction.gif",
+        "visualization/articulation/poster.png",
+        "visualization/articulation/preview.json"
+      ],
+      "owns": "summary.json",
+      "metrics_file": "evaluation/result.csv",
+      "metrics_format": "wide",
+      "required_metrics": [
+        "avg_CD_whole",
+        "avg_angle",
+        "avg_theta_diff",
+        "PSNR",
+        "SSIM",
+        "LPIPS",
+        "joint_type_error"
+      ]
+    }
+  ],
+  "evaluation_directory": "evaluation"
+}
